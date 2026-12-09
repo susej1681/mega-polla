@@ -163,29 +163,21 @@ def armar_pollas(ordenados):
     return polla_1[:6], polla_2[:6]
 
 
-# NUEVO: Función Híbrida Estricta (3 de la 1 y 3 de la 2)
-def armar_hibrida(p1, p2):
+# NUEVO: Función Híbrida de Jugador (Intersección + Fuerza Real)
+def armar_hibrida(p1, p2, ordenados_fuerza):
     if not p1 or not p2:
         return []
     
-    hibrida = []
+    # 1. Los reyes: Animales que están en AMBAS pollas (doble fuerza)
+    hibrida = [n for n in p1 if n in p2]
     
-    # Tomamos los primeros 3 de la Polla 1
-    for n in p1[:3]:
+    # 2. Si no hay 6 reyes, completamos con los más fuertes del análisis general
+    # (esto asegura que si un animal es top en la semana, entre sin importar de qué polla venga)
+    for n, _ in ordenados_fuerza:
+        if len(hibrida) >= 6:
+            break
         if n not in hibrida:
             hibrida.append(n)
-            
-    # Tomamos los primeros 3 de la Polla 2
-    for n in p2[:3]:
-        if n not in hibrida:
-            hibrida.append(n)
-            
-    # Si faltan por repetidos, completamos con el resto de la Polla 1 y 2
-    if len(hibrida) < 6:
-        for n in p1 + p2:
-            if len(hibrida) >= 6: break
-            if n not in hibrida:
-                hibrida.append(n)
 
     return hibrida[:6]
 
@@ -229,8 +221,8 @@ def mostrar_pollas(ordenados, loterias):
         st.markdown("**⚡ POLLA 2:**")
         st.info(" - ".join([f"{fmt_num(n)} {ANIMALITOS_DICT[n]}" for n in p2]))
         
-        # NUEVO: Mostrar la Polla Híbrida
-        p3 = armar_hibrida(p1, p2)
+        # NUEVO: Mostrar la Polla Híbrida con la lógica de Jugador
+        p3 = armar_hibrida(p1, p2, ordenados)
         if p3:
             st.markdown("**🔀 POLLA 3 (HÍBRIDA):**")
             st.warning(" - ".join([f"{fmt_num(n)} {ANIMALITOS_DICT[n]}" for n in p3]))
