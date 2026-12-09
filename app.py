@@ -163,36 +163,6 @@ def armar_pollas(ordenados):
     return polla_1[:6], polla_2[:6]
 
 
-# NUEVO: Función Híbrida Alterna (1 de la 1, 1 de la 2)
-def armar_hibrida(p1, p2):
-    if not p1 or not p2:
-        return []
-    
-    hibrida = []
-    
-    # Vamos intercalando: P1[0], P2[0], P1[1], P2[1], P1[2], P2[2]
-    for i in range(3):
-        if i < len(p1) and p1[i] not in hibrida:
-            hibrida.append(p1[i])
-        if i < len(p2) and p2[i] not in hibrida:
-            hibrida.append(p2[i])
-    
-    # Si por repetidos faltan números, completamos
-    if len(hibrida) < 6:
-        # Primero intentamos con el resto de la polla 1
-        for n in p1:
-            if len(hibrida) >= 6: break
-            if n not in hibrida:
-                hibrida.append(n)
-        # Si aún faltan, con el resto de la polla 2
-        for n in p2:
-            if len(hibrida) >= 6: break
-            if n not in hibrida:
-                hibrida.append(n)
-
-    return hibrida[:6]
-
-
 def mostrar_dia_completo(df_g, df_l, df_r, fecha_str, nombre_dia):
     g_dia = df_g[df_g["fecha"] == fecha_str]
     l_dia = df_l[df_l["fecha"] == fecha_str]
@@ -231,13 +201,6 @@ def mostrar_pollas(ordenados, loterias):
         st.success(" - ".join([f"{fmt_num(n)} {ANIMALITOS_DICT[n]}" for n in p1]))
         st.markdown("**⚡ POLLA 2:**")
         st.info(" - ".join([f"{fmt_num(n)} {ANIMALITOS_DICT[n]}" for n in p2]))
-        
-        # NUEVO: Mostrar la Polla Híbrida Alterna
-        p3 = armar_hibrida(p1, p2)
-        if p3:
-            st.markdown("**🔀 POLLA 3 (HÍBRIDA):**")
-            st.warning(" - ".join([f"{fmt_num(n)} {ANIMALITOS_DICT[n]}" for n in p3]))
-            
         return p1, p2
     else:
         st.warning("Sin suficientes datos.")
