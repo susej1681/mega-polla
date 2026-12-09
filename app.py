@@ -163,6 +163,14 @@ def armar_pollas(ordenados):
     return polla_1[:6], polla_2[:6]
 
 
+# NUEVO: Función para crear la polla híbrida
+def armar_hibrida(p1, p2):
+    if not p1 or not p2:
+        return []
+    hibrida = list(dict.fromkeys(p1 + p2))
+    return hibrida[:6]
+
+
 def mostrar_dia_completo(df_g, df_l, df_r, fecha_str, nombre_dia):
     g_dia = df_g[df_g["fecha"] == fecha_str]
     l_dia = df_l[df_l["fecha"] == fecha_str]
@@ -201,6 +209,13 @@ def mostrar_pollas(ordenados, loterias):
         st.success(" - ".join([f"{fmt_num(n)} {ANIMALITOS_DICT[n]}" for n in p1]))
         st.markdown("**⚡ POLLA 2:**")
         st.info(" - ".join([f"{fmt_num(n)} {ANIMALITOS_DICT[n]}" for n in p2]))
+        
+        # NUEVO: Mostrar la Polla Híbrida
+        p3 = armar_hibrida(p1, p2)
+        if p3:
+            st.markdown("**🔀 POLLA 3 (HÍBRIDA):**")
+            st.warning(" - ".join([f"{fmt_num(n)} {ANIMALITOS_DICT[n]}" for n in p3]))
+            
         return p1, p2
     else:
         st.warning("Sin suficientes datos.")
@@ -332,4 +347,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()  
+    main()
