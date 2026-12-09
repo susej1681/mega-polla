@@ -208,40 +208,29 @@ def mostrar_pollas(ordenados, loterias):
 
 
 # ==========================================
-# NUEVO MÓDULO DE INTELIGENCIA (Fase 1)
+# NUEVO MÓDULO DE INTELIGENCIA (Fase 1 Corregida)
 # ==========================================
 def calcular_dias_sin_salir(df_combinado, fecha_hoy):
-    """
-    Calcula cuántos días han pasado desde la última vez que salió cada animalito.
-    """
     if df_combinado.empty:
         return {}
     
-    # Nos aseguramos de que la fecha sea tipo datetime
-    df_combinado['fecha_dt'] = pd.to_datetime(df_combinado['fecha'], format="%d/%m/%Y", errors='coerce')
+    df_combinado['fecha_dt'] = pd.to_datetime(df_combinado['fecha_dt'], errors='coerce')
+    df_combinado = df_combinado.dropna(subset=['fecha_dt'])
     
+    fecha_hoy_dt = pd.to_datetime(fecha_hoy)
     ultimos_dias = {}
     
     for animal in ANIMALITOS_DICT.keys():
-        # Filtramos solo las apariciones de este animal
         df_animal = df_combinado[df_combinado["numero"] == animal]
         
         if df_animal.empty:
-            # Si nunca ha salido en el historial, le damos un valor alto por defecto
             ultimos_dias[animal] = 99 
         else:
-            # Buscamos la fecha más reciente
             ultima_fecha = df_animal['fecha_dt'].max()
-            # Calculamos la diferencia de días
-            diferencia = (fecha_hoy - ultima_fecha).days
-            ultimos_dias[animal] = max(0, diferencia) # Evitar negativos si hay error en datos
+            diferencia = (fecha_hoy_dt - pd.to_datetime(ultima_fecha)).days
+            ultimos_dias[animal] = max(0, diferencia)
             
     return ultimos_dias
-
-
-# ==========================================
-# FIN DEL NUEVO MÓDULO
-# ==========================================
 
 
 def main():
@@ -268,19 +257,14 @@ def main():
     st.markdown(f"## 📅 Hoy es **{nombre_dia}**")
     st.caption(f"Fecha: {hoy_str}")
 
-    # Unimos los datos para el análisis
     df_todo = pd.concat([df_g, df_l, df_r], ignore_index=True)
 
-    # --- AQUI MOSTRAMOS LA NUEVA INTELIGENCIA ---
     st.markdown("### 🧠 Análisis de Enjaulados (Días sin salir)")
     st.caption("Animales ordenados por los que tienen MÁS días sin salir (Cuidado con los de 10+ días)")
     
     dias_sin_salir = calcular_dias_sin_salir(df_todo, hoy)
-    
-    # Ordenamos de mayor a menor para ver los más "enjaulados"
     enjaulados_ordenados = sorted(dias_sin_salir.items(), key=lambda x: x[1], reverse=True)
     
-    # Mostramos solo los top 10 en una tablita rápida
     for num, dias in enjaulados_ordenados[:10]:
         if dias >= 10:
             st.error(f"🔴 {fmt_num(num)} {ANIMALITOS_DICT[num]}: **{dias} días** sin salir (Enjaulado)")
@@ -290,7 +274,6 @@ def main():
             st.success(f"🟢 {fmt_num(num)} {ANIMALITOS_DICT[num]}: **{dias} días** sin salir (Caliente)")
             
     st.markdown("---")
-    # --------------------------------------------
 
     dia_semana = hoy.weekday()
     if dia_semana == 0:
@@ -327,7 +310,6 @@ def main():
 
     st.markdown("## 🎯 POLLAS PARA HOY (Lógica Original)")
     
-    # MAÑANA
     st.markdown("### 🌅 SUPER POLLA MAÑANA (9AM-1PM)")
     g_m = filtrar_turno(df_g, "mañana")
     l_m = filtrar_turno(df_l, "mañana")
@@ -338,7 +320,6 @@ def main():
     mostrar_pollas(ordenados_m, ["Granjita", "Lotto", "Ruleta"])
     st.markdown("---")
 
-    # TARDE
     st.markdown("### 🌇 SUPER POLLA TARDE (3PM-7PM)")
     g_t = filtrar_turno(df_g, "tarde")
     l_t = filtrar_turno(df_l, "tarde")
@@ -349,7 +330,6 @@ def main():
     mostrar_pollas(ordenados_t, ["Granjita", "Lotto", "Ruleta"])
     st.markdown("---")
 
-    # ANIMANIACS
     st.markdown("### 🐾 ANIMANIACS (8AM-7PM)")
     st.caption("Juega en: Granjita + Lotto · Premio especial si los 6 salen entre 8AM-12PM")
     g_a = filtrar_turno(df_g, "animaniacs")
