@@ -208,20 +208,19 @@ def mostrar_pollas(ordenados, loterias):
 
 
 # ==========================================
-# NUEVO MÓDULO DE INTELIGENCIA (Fase 1 Corregida)
+# NUEVO MÓDULO DE INTELIGENCIA (Fase 2: Panel Separado)
 # ==========================================
-def calcular_dias_sin_salir(df_combinado, fecha_hoy):
-    if df_combinado.empty:
+def calcular_dias_por_loteria(df, fecha_hoy):
+    if df.empty:
         return {}
     
-    df_combinado['fecha_dt'] = pd.to_datetime(df_combinado['fecha_dt'], errors='coerce')
-    df_combinado = df_combinado.dropna(subset=['fecha_dt'])
-    
+    df['fecha_dt'] = pd.to_datetime(df['fecha_dt'], errors='coerce')
+    df = df.dropna(subset=['fecha_dt'])
     fecha_hoy_dt = pd.to_datetime(fecha_hoy)
     ultimos_dias = {}
     
     for animal in ANIMALITOS_DICT.keys():
-        df_animal = df_combinado[df_combinado["numero"] == animal]
+        df_animal = df[df["numero"] == animal]
         
         if df_animal.empty:
             ultimos_dias[animal] = 99 
@@ -233,9 +232,23 @@ def calcular_dias_sin_salir(df_combinado, fecha_hoy):
     return ultimos_dias
 
 
+def mostrar_panel_enjaulados(titulo, dias_dict):
+    st.markdown(f"#### {titulo}")
+    ordenados = sorted(dias_dict.items(), key=lambda x: x[1], reverse=True)
+    
+    # Mostramos solo los top 5 para no llenar la pantalla
+    for num, dias in ordenados[:5]:
+        if dias >= 10:
+            st.error(f"🔴 {fmt_num(num)} {ANIMALITOS_DICT[num]}: {dias} días")
+        elif dias >= 5:
+            st.warning(f"🟡 {fmt_num(num)} {ANIMALITOS_DICT[num]}: {dias} días")
+        else:
+            st.success(f"🟢 {fmt_num(num)} {ANIMALITOS_DICT[num]}: {dias} días")
+
+
 def main():
     st.title("🎰 Mega Polla Fríos V4 - Avanzado")
-    st.caption("Laboratorio de Pruebas · Vista día por día")
+    st.caption("Laboratorio de Pruebas · Inteligencia por Lotería")
 
     if st.button("🔄 Recargar"):
         st.cache_data.clear()
@@ -257,21 +270,21 @@ def main():
     st.markdown(f"## 📅 Hoy es **{nombre_dia}**")
     st.caption(f"Fecha: {hoy_str}")
 
-    df_todo = pd.concat([df_g, df_l, df_r], ignore_index=True)
-
-    st.markdown("### 🧠 Análisis de Enjaulados (Días sin salir)")
-    st.caption("Animales ordenados por los que tienen MÁS días sin salir (Cuidado con los de 10+ días)")
+    # --- PANEL DE ENJAULADOS POR LOTERIA ---
+    st.markdown("### 🧠 Panel de Control: Enjaulados por Lotería")
+    st.caption("Revisa en qué lotería está enjaulado cada animal antes de jugar.")
     
-    dias_sin_salir = calcular_dias_sin_salir(df_todo, hoy)
-    enjaulados_ordenados = sorted(dias_sin_salir.items(), key=lambda x: x[1], reverse=True)
+    dias_g = calcular_dias_por_loteria(df_g, hoy)
+    dias_l = calcular_dias_por_loteria(df_l, hoy)
+    dias_r = calcular_dias_por_loteria(df_r, hoy)
     
-    for num, dias in enjaulados_ordenados[:10]:
-        if dias >= 10:
-            st.error(f"🔴 {fmt_num(num)} {ANIMALITOS_DICT[num]}: **{dias} días** sin salir (Enjaulado)")
-        elif dias >= 5:
-            st.warning(f"🟡 {fmt_num(num)} {ANIMALITOS_DICT[num]}: **{dias} días** sin salir (Tibio)")
-        else:
-            st.success(f"🟢 {fmt_num(num)} {ANIMALITOS_DICT[num]}: **{dias} días** sin salir (Caliente)")
+    col1, col2, col3 = st.columns(3)
+    with col1:
+        mostrar_panel_enjaulados("🐴 Granjita", dias_g)
+    with col2:
+        mostrar_panel_enjaulados("🎫 Lotto", dias_l)
+    with col3:
+        mostrar_panel_enjaulados("🎡 Ruleta", dias_r)
             
     st.markdown("---")
 
@@ -339,7 +352,7 @@ def main():
     mostrar_pollas(ordenados_a, ["Granjita", "Lotto"])
 
     st.markdown("---")
-    st.caption("Módulo de Inteligencia en Pruebas - Fase 1 Completada")
+    st.caption("Módulo de Inteligencia - Fase 2.1 (Separación por Lotería)")
 
 
 if __name__ == "__main__":
