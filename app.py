@@ -163,11 +163,30 @@ def armar_pollas(ordenados):
     return polla_1[:6], polla_2[:6]
 
 
-# NUEVO: Función para crear la polla híbrida
-def armar_hibrida(p1, p2):
+# NUEVO: Función Híbrida de Fuerza Real
+def armar_hibrida(p1, p2, ordenados_fuerza):
     if not p1 or not p2:
         return []
-    hibrida = list(dict.fromkeys(p1 + p2))
+    
+    # 1. Buscamos los que están en ambas pollas (los más fuertes)
+    repetidos = [n for n in p1 if n in p2]
+    
+    hibrida = list(repetidos)
+    
+    # 2. Completamos con los más fuertes del sistema original que no estén ya
+    for n, _ in ordenados_fuerza:
+        if len(hibrida) >= 6:
+            break
+        if n not in hibrida:
+            hibrida.append(n)
+            
+    # 3. Si por alguna razón faltan (muy raro), completamos con lo que quede
+    if len(hibrida) < 6:
+        for n in p1 + p2:
+            if len(hibrida) >= 6: break
+            if n not in hibrida:
+                hibrida.append(n)
+
     return hibrida[:6]
 
 
@@ -210,8 +229,8 @@ def mostrar_pollas(ordenados, loterias):
         st.markdown("**⚡ POLLA 2:**")
         st.info(" - ".join([f"{fmt_num(n)} {ANIMALITOS_DICT[n]}" for n in p2]))
         
-        # NUEVO: Mostrar la Polla Híbrida
-        p3 = armar_hibrida(p1, p2)
+        # NUEVO: Mostrar la Polla Híbrida con Fuerza Real
+        p3 = armar_hibrida(p1, p2, ordenados)
         if p3:
             st.markdown("**🔀 POLLA 3 (HÍBRIDA):**")
             st.warning(" - ".join([f"{fmt_num(n)} {ANIMALITOS_DICT[n]}" for n in p3]))
