@@ -2,7 +2,6 @@ import streamlit as st
 import pandas as pd
 import re
 import random
-import math
 from collections import Counter
 from datetime import datetime, timedelta
 
@@ -42,13 +41,6 @@ def extraer_hora(hora_str):
     else:
         if h != 12: h += 12
     return h
-
-
-def formatear_hora(hora_num):
-    if hora_num == 0: return "12:00 AM"
-    if hora_num < 12: return f"{hora_num:02d}:00 AM"
-    if hora_num == 12: return "12:00 PM"
-    return f"{hora_num-12:02d}:00 PM"
 
 
 @st.cache_data(ttl=120)
@@ -119,89 +111,54 @@ def calcular_dias_por_loteria(df, fecha_hoy):
     return ultimos_dias
 
 
-# ==========================================
-# NUEVO CEREBRO: VENTANA HORARIA + PROBABILIDAD
-# ==========================================
-def calcular_fuerza_horaria(df_historico, hora_actual, turno_actual, dias_analisis):
-    """
-    Calcula el multiplicador de fuerza basado en la hora (Fórmula de Gemini)
-    """
-    # 1. Definir bloques y horas restantes
+def calcular_fuerza_horaria(df_historico, hora_actual, turno_actual):
     if turno_actual == "mañana":
         horas_bloque = [9, 10, 11, 12, 13]
-    else: # tarde
+    else:
         horas_bloque = [15, 16, 17, 18, 19]
         
     horas_restantes = [h for h in horas_bloque if h >= hora_actual]
     
     if not horas_restantes:
-        # Si ya pasó el bloque, no aplicamos filtro horario
         return {n: 1.0 for n in ANIMALITOS_DICT.keys()}
 
-    # 2. Filtrar el historial SOLO para el turno actual
     df_turno = df_historico[df_historico["hora_num"].isin(horas_bloque)]
-    
     if df_turno.empty:
         return {n: 1.0 for n in ANIMALITOS_DICT.keys()}
 
-    # 3. Calcular la proporción de tiempo restante
     p_W = len(horas_restantes) / len(horas_bloque)
-    alpha = 2.0 # Factor de suavizado
-    
+    alpha = 2.0 
     fuerza_horaria = {}
     
     for animal in ANIMALITOS_DICT.keys():
-        # Veces que salió en todo el turno
         n_turno = len(df_turno[df_turno["numero"] == animal])
-        
-        # Veces que salió en las horas que faltan
         df_restante = df_turno[df_turno["hora_num"].isin(horas_restantes)]
         c_W = len(df_restante[df_restante["numero"] == animal])
-        
-        # Fórmula de suavizado
         fuerza = (c_W + alpha * p_W) / (n_turno + alpha) if (n_turno + alpha) > 0 else p_W
-        
-        # Convertir a multiplicador (k = 1.0 para que influya bastante)
-        # Si la fuerza es mayor al promedio (p_W), el multiplicador sube.
         multiplicador = 1.0 + (fuerza - p_W) 
-        
-        # Evitar multiplicadores negativos o muy locos
         fuerza_horaria[animal] = max(0.5, min(2.0, multiplicador))
-        
     return fuerza_horaria
 
 
-def armar_pollas_definitivo(df_combinado, dias_ventana, hora_actual, turno, dict_enjaulados_g, dict_enjaulados_l, dict_enjaulados_r):
-    if df_combinado.empty:
-        return [], []
+def armar_pollas_definitivo(df_combinado, dias_ventana, hora_evaluacion, turno, dict_enjaulados_g, dict_enjaulados_l, dict_enjaulados_r):
+    if df_combinado.empty: return [], []
 
     fechas_str = [d.strftime("%d/%m/%Y") for d in dias_ventana]
     df_vent = df_combinado[df_combinado["fecha"].isin(fechas_str)]
-
-    if df_vent.empty:
-        return [], []
+    if df_vent.empty: return [], []
 
     conteo = Counter(df_vent["numero"].tolist())
-    
-    # Calcular la fuerza horaria usando TODO el historial (no solo la ventana)
-    df_historico_completo = df_combinado.copy()
-    fuerza_horaria = calcular_fuerza_horaria(df_historico_completo, hora_actual, turno, dias_ventana)
+    fuerza_horaria = calcular_fuerza_horaria(df_combinado, hora_evaluacion, turno)
 
     pesos = {}
     for animal in ANIMALITOS_DICT.keys():
         peso_base = conteo.get(animal, 0) + 1
-        
-        # Castigo por enjaulado
         if (dict_enjaulados_g.get(animal, 0) >= 10 or 
             dict_enjaulados_l.get(animal, 0) >= 10 or 
             dict_enjaulados_r.get(animal, 0) >= 10):
             peso_base = max(1, peso_base - 3) 
-            
-        # Aplicar multiplicador horario
-        peso_final = peso_base * fuerza_horaria.get(animal, 1.0)
-        pesos[animal] = peso_final
+        pesos[animal] = peso_base * fuerza_horaria.get(animal, 1.0)
 
-    # Selección aleatoria ponderada
     lista_animales = list(pesos.keys())
     lista_pesos = list(pesos.values())
     seleccionados = []
@@ -218,8 +175,7 @@ def armar_pollas_definitivo(df_combinado, dias_ventana, hora_actual, turno, dict
         for n in ANIMALITOS_DICT.keys():
             if n not in seleccionados:
                 seleccionados.append(n)
-            if len(seleccionados) >= 12:
-                break
+            if len(seleccionados) >= 12: break
 
     return seleccionados[:6], seleccionados[6:12]
 
@@ -250,9 +206,9 @@ def main():
     st.title("🎰 Mega Polla Fríos V4 - Definitivo")
     st.caption("Inteligencia Artificial · Probabilidad + Ventana Horaria")
 
-    if st.button("🔄 Recargar (Volver a calcular)"):
-        st.cache_data.clear()
-        st.rerun()
+    # Control de estado para el turno manual
+    if 'turno_manual' not in st.session_state:
+        st.session_state.turno_manual = None
 
     with st.spinner("Cargando las 3 loterías..."):
         df_g = cargar_hoja(GRANJITA_ID, "G")
@@ -270,7 +226,38 @@ def main():
     nombre_dia = DIAS[hoy.weekday()]
 
     st.markdown(f"## 📅 Hoy es **{nombre_dia}**")
-    st.caption(f"Fecha: {hoy_str} | Hora actual: {ahora.strftime('%I:%M %p')}")
+    st.caption(f"Fecha: {hoy_str} | Hora del dispositivo: {ahora.strftime('%I:%M %p')}")
+
+    # Lógica del reloj: Si es antes de la 1:30 PM, es mañana. Si no, es tarde.
+    turno_por_reloj = "mañana" if (hora_actual < 13 or (hora_actual == 13 and ahora.minute <= 30)) else "tarde"
+    
+    # Determinar qué turno mostrar
+    turno_mostrar = st.session_state.turno_manual if st.session_state.turno_manual else turno_por_reloj
+
+    # Botones para cambiar de turno manual
+    st.markdown("### ⚙️ Control de Turno")
+    col_btn1, col_btn2, col_btn3 = st.columns([1, 1, 1])
+    with col_btn1:
+        if st.button("☀️ Ver Mañana"):
+            st.session_state.turno_manual = "mañana"
+            st.rerun()
+    with col_btn2:
+        if st.button("🌇 Ver Tarde"):
+            st.session_state.turno_manual = "tarde"
+            st.rerun()
+    with col_btn3:
+        if st.button("🔄 Automático (Reloj)"):
+            st.session_state.turno_manual = None
+            st.rerun()
+
+    if turno_mostrar == "mañana":
+        st.success("☀️ **TURNO SELECCIONADO: MAÑANA** (Recuerda jugar antes de las 9:00 AM)")
+    else:
+        st.warning("🌇 **TURNO SELECCIONADO: TARDE** (Recuerda jugar antes de las 3:00 PM)")
+
+    if st.button("🔄 Recargar / Tirar Dados de Nuevo"):
+        st.cache_data.clear()
+        st.rerun()
 
     dias_g = calcular_dias_por_loteria(df_g, hoy)
     dias_l = calcular_dias_por_loteria(df_l, hoy)
@@ -278,22 +265,17 @@ def main():
 
     st.markdown("### 🧠 Panel de Control: Enjaulados por Lotería")
     col1, col2, col3 = st.columns(3)
-    with col1:
-        mostrar_panel_enjaulados("🐴 Granjita", dias_g)
-    with col2:
-        mostrar_panel_enjaulados("🎫 Lotto", dias_l)
-    with col3:
-        mostrar_panel_enjaulados("🎡 Ruleta", dias_r)
+    with col1: mostrar_panel_enjaulados("🐴 Granjita", dias_g)
+    with col2: mostrar_panel_enjaulados("🎫 Lotto", dias_l)
+    with col3: mostrar_panel_enjaulados("🎡 Ruleta", dias_r)
             
     st.markdown("---")
 
     dia_semana = hoy.weekday()
     if dia_semana == 0:
         dias_ventana = [hoy - timedelta(days=2), hoy - timedelta(days=1)]
-        desc = "Referencia: Sábado + Domingo anterior"
     elif dia_semana == 1:
         dias_ventana = [hoy - timedelta(days=2), hoy - timedelta(days=1)]
-        desc = "Referencia: Domingo + Lunes"
     else:
         inicio = hoy - timedelta(days=dia_semana)
         dias_ventana = []
@@ -301,53 +283,32 @@ def main():
         while d < hoy:
             dias_ventana.append(d)
             d += timedelta(days=1)
-        desc = f"Semana en curso: {len(dias_ventana)} días"
 
     dias_analisis = dias_ventana + [hoy]
 
-    st.info(f"📊 **{desc}** + HOY")
-    st.markdown("---")
-
-    # Determinar qué turno mostrar según la hora
-    if hora_actual <= 13:
-        turno_activo = "mañana"
-        mostrar_manana = True
-        mostrar_tarde = False
-    elif hora_actual >= 15:
-        turno_activo = "tarde"
-        mostrar_manana = False
-        mostrar_tarde = True
-    else:
-        # Entre 2 PM y 3 PM (esperando la tarde)
-        turno_activo = "tarde"
-        mostrar_manana = False
-        mostrar_tarde = True
-
-    st.markdown("## 🎯 POLLAS PARA HOY (Selección Inteligente)")
+    st.markdown("## 🎯 POLLAS DE JUGADA")
     
-    if mostrar_manana:
+    if turno_mostrar == "mañana":
         st.markdown("### 🌅 SUPER POLLA MAÑANA (9AM-1PM)")
         g_m = df_g[(df_g["hora_num"] >= 9) & (df_g["hora_num"] <= 13)]
         l_m = df_l[(df_l["hora_num"] >= 9) & (df_l["hora_num"] <= 13)]
         r_m = df_r[(df_r["hora_num"] >= 9) & (df_r["hora_num"] <= 13)]
         df_m = pd.concat([g_m, l_m, r_m], ignore_index=True)
         
-        p1_m, p2_m = armar_pollas_definitivo(df_m, dias_analisis, hora_actual, "mañana", dias_g, dias_l, dias_r)
+        p1_m, p2_m = armar_pollas_definitivo(df_m, dias_analisis, 9, "mañana", dias_g, dias_l, dias_r)
         mostrar_pollas(p1_m, p2_m)
-        st.markdown("---")
-
-    if mostrar_tarde:
+    else:
         st.markdown("### 🌇 SUPER POLLA TARDE (3PM-7PM)")
         g_t = df_g[(df_g["hora_num"] >= 15) & (df_g["hora_num"] <= 19)]
         l_t = df_l[(df_l["hora_num"] >= 15) & (df_l["hora_num"] <= 19)]
         r_t = df_r[(df_r["hora_num"] >= 15) & (df_r["hora_num"] <= 19)]
         df_t = pd.concat([g_t, l_t, r_t], ignore_index=True)
         
-        p1_t, p2_t = armar_pollas_definitivo(df_t, dias_analisis, hora_actual, "tarde", dias_g, dias_l, dias_r)
+        p1_t, p2_t = armar_pollas_definitivo(df_t, dias_analisis, 15, "tarde", dias_g, dias_l, dias_r)
         mostrar_pollas(p1_t, p2_t)
-        st.markdown("---")
 
-    st.caption("Módulo de Inteligencia - Fase 4: Ventana Horaria Activada")
+    st.markdown("---")
+    st.caption("Módulo de Inteligencia - Fase 4.2: Control de Turno Manual Activado")
 
 
 if __name__ == "__main__":
