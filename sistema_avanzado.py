@@ -1,12 +1,11 @@
 import streamlit as st
 import pandas as pd
-import numpy as np
 import re
 import random
 from collections import Counter
 from datetime import datetime, timedelta
 
-st.set_page_config(page_title="Mega Polla V5.1 - Alineación y Variación", page_icon="🧠", layout="centered")
+st.set_page_config(page_title="Mega Polla V5.2 - Ancla y Rotación", page_icon="🧠", layout="centered")
 
 GRANJITA_ID = "1JpJgdyqu3HP4TlNyDocQ7WQjnsDfkUMP4Aj3q97TmHY"
 LOTTO_ID = "1Wm31ULE_YckLHEaek8Kre42UMdglkli-QeLpHxzFf-I"
@@ -90,21 +89,7 @@ def cargar_hoja(sheet_id, nombre_loteria):
         st.error(f"Error cargando {nombre_loteria}: {e}")
         return pd.DataFrame()
 
-def ponderar_seleccion(candidatos, pesos_dict, k, rng, excluidos):
-    disponibles = [n for n in candidatos if n not in excluidos]
-    elegidos = []
-    for _ in range(min(k, len(disponibles))):
-        pesos = [max(0.1, pesos_dict.get(n, 1.0)) for n in disponibles]
-        pick = rng.choices(disponibles, weights=pesos, k=1)[0]
-        elegidos.append(pick)
-        disponibles.remove(pick)
-    return elegidos
-
-def construir_alineacion(df_g, df_l, df_r, hoy, turno, var_idx, usados_en_sesion):
-    df_comb = pd.concat([df_g, df_l, df_r], ignore_index=True)
-    if df_comb.empty:
-        return [], [], []
-
+def calcular_scores(df_comb, hoy, turno, detonantes_hoy):
     # Ciclo semanal (lunes a hoy)
     dia_sem = hoy.weekday()
     inicio_semana = hoy - timedelta(days=dia_sem)
@@ -117,86 +102,114 @@ def construir_alineacion(df_g, df_l, df_r, hoy, turno, var_idx, usados_en_sesion
     df_cruce = df_comb[df_comb["fecha_dt"] >= limite_cruce]
     loterias_por_num = df_cruce.groupby("numero")["loteria"].nunique().to_dict()
 
-    # Ventana de impacto: prioriza horas cercanas al golpe (11-12 AM / 5-6 PM)
-    if turno == "mañana":
-        horas_pulso = [9, 10, 11, 12, 13]
-        horas_golpe = [11, 12]
-    else:
-        horas_pulso = [15, 16, 17, 18, 19]
-        horas_golpe = [17, 18]
+    # Ventana horaria del turno (foco en 11-12 AM / 5-6 PM)
+    horas_turno = [9, 10, 11, 12, 13] if turno == "mañana" else [15, 16, 17, 18, 19]
+    horas_golpe = [11, 12] if turno == "mañana" else [17, 18]
 
-    df_pulso = df_comb[(df_comb["fecha_dt"] >= pd.to_datetime(hoy) - timedelta(days=14)) &
-                       (df_comb["hora_num"].isin(horas_pulso))]
-    conteo_pulso = Counter(df_pulso["numero"])
+    df_rec = df_comb[df_comb["fecha_dt"] >= pd.to_datetime(hoy) - timedelta(days=15)]
+    conteo_turno = Counter(df_rec[df_rec["hora_num"].isin(horas_turno)]["numero"])
+    conteo_golpe = Counter(df_rec[df_rec["hora_num"].isin(horas_golpe)]["numero"])
 
-    df_golpe = df_comb[(df_comb["fecha_dt"] >= pd.to_datetime(hoy) - timedelta(days=21)) &
-                       (df_comb["hora_num"].isin(horas_golpe))]
-    conteo_golpe = Counter(df_golpe["numero"])
+    # Jalada histórica tras detonante (8 AM o 2 PM)
+    jalada_pts = Counter()
+    hora_det = 8 if turno == "mañana" else 14
+    if detonantes_hoy:
+        for _, grupo in df_comb.groupby("fecha_dt"):
+            mapa_h = grupo.set_index("hora_num")["numero"].to_dict()
+            if hora_det in mapa_h and mapa_h[hora_det] in detonantes_hoy:
+                for h in horas_turno:
+                    if h in mapa_h:
+                        jalada_pts[mapa_h[h]] += 1.0
 
-    # Semilla determinística por fecha + turno + var_idx para que NO cambie al recargar
-    semilla_str = f"{hoy.strftime('%Y%m%d')}-{turno}-{var_idx}"
-    rng = random.Random(semilla_str)
-
-    pesos_ritmo = {}
-    pesos_golpe = {}
-    pesos_rotacion = {}
-
+    scores = {}
     for n in ANIMALITOS_DICT:
         c_sem = conteo_sem.get(n, 0)
         c_lot = loterias_por_num.get(n, 0)
-        c_pul = conteo_pulso.get(n, 0)
+        c_tur = conteo_turno.get(n, 0)
         c_gol = conteo_golpe.get(n, 0)
+        c_jal = jalada_pts.get(n, 0.0)
 
-        # Penaliza saturación extrema (>6 en semana) y castiga si ya salió en esta variación
-        factor_saturacion = 0.45 if c_sem >= 6 else (1.35 if 1 <= c_sem <= 4 else 0.8)
-        factor_cruce = 1.4 if c_lot >= 2 else 1.0
-        factor_uso = 0.25 if n in usados_en_sesion else 1.0
+        # Evita casarse con números ya saturados (>6 salidas en la semana)
+        penal_sat = 0.55 if c_sem >= 6 else 1.0
+        bono_cruce = 1.25 if c_lot >= 2 else 1.0
 
-        pesos_ritmo[n] = (1.0 + c_sem * 1.2 + c_pul * 0.6) * factor_saturacion * factor_cruce * factor_uso
-        pesos_golpe[n] = (1.0 + c_gol * 1.8 + c_pul * 0.8) * factor_saturacion * factor_uso
-        # Rotación: da aire a números con poco ruido o movimiento moderado
-        pesos_rotacion[n] = (2.2 if c_sem in (0, 1, 2) else 0.9) * factor_cruce * factor_uso
+        base = (
+            1.0
+            + min(c_sem, 5) * 1.5
+            + c_tur * 0.9
+            + c_gol * 1.4
+            + c_jal * 2.2
+        ) * penal_sat * bono_cruce
 
-    todos = list(ANIMALITOS_DICT.keys())
-    elegidos = []
+        scores[n] = round(base, 2)
 
-    # 2 de ritmo y cruce + 2 de ventana de golpe + 2 de rotación fresca = 6 animales alineados
-    p_ritmo = ponderar_seleccion(todos, pesos_ritmo, 2, rng, elegidos)
-    elegidos.extend(p_ritmo)
+    return scores
 
-    p_golpe = ponderar_seleccion(todos, pesos_golpe, 2, rng, elegidos)
-    elegidos.extend(p_golpe)
+def armar_jugada_ancla_rotacion(df_g, df_l, df_r, hoy, turno, var_idx, historial_rotados):
+    df_comb = pd.concat([df_g, df_l, df_r], ignore_index=True)
+    if df_comb.empty:
+        return [], [], [], []
 
-    p_rot = ponderar_seleccion(todos, pesos_rotacion, 2, rng, elegidos)
-    elegidos.extend(p_rot)
+    hoy_str = hoy.strftime("%d/%m/%Y")
+    hora_det = 8 if turno == "mañana" else 14
+    detonantes_hoy = df_comb[(df_comb["fecha"] == hoy_str) & (df_comb["hora_num"] == hora_det)]["numero"].tolist()
 
-    return elegidos, p_ritmo, p_golpe
+    scores = calcular_scores(df_comb, hoy, turno, detonantes_hoy)
+
+    # Semilla fija por fecha + turno + var_idx para que no cambie sola al recargar
+    rng = random.Random(f"{hoy.strftime('%Y%m%d')}-{turno}-v{var_idx}")
+
+    # 1. Seleccionar 3 anclas con criterio probabilístico ponderado (no rígido, pero con peso alto)
+    candidatos_ancla = list(ANIMALITOS_DICT.keys())
+    anclas = []
+    for _ in range(3):
+        pesos_a = [max(0.2, scores[n] ** 1.35) for n in candidatos_ancla]
+        pick = rng.choices(candidatos_ancla, weights=pesos_a, k=1)[0]
+        anclas.append(pick)
+        candidatos_ancla.remove(pick)
+
+    # 2. Seleccionar 3 variables rotando sobre el resto, penalizando los ya rotados en la sesión
+    candidatos_rot = [n for n in ANIMALITOS_DICT.keys() if n not in anclas]
+    rotados = []
+    for _ in range(3):
+        pesos_r = []
+        for n in candidatos_rot:
+            peso = max(0.2, scores[n])
+            if n in historial_rotados:
+                peso *= 0.2
+            pesos_r.append(peso)
+        pick = rng.choices(candidatos_rot, weights=pesos_r, k=1)[0]
+        rotados.append(pick)
+        candidatos_rot.remove(pick)
+
+    jugada_6 = anclas + rotados
+    return jugada_6, anclas, rotados, detonantes_hoy
 
 def main():
-    st.title("🧠 Mega Polla V5.1 · Alineación & Variación")
-    st.caption("Persistencia al recargar + Rotación controlada por franja de impacto")
+    st.title("🧠 Mega Polla V5.2 · Ancla + Rotación")
+    st.caption("Arranque por corte de 8 AM / 2 PM · 3 Anclas con criterio + 3 Rotación")
 
     if "turno_manual" not in st.session_state:
         st.session_state.turno_manual = None
     if "var_idx" not in st.session_state:
         st.session_state.var_idx = 0
-    if "historial_sugeridos" not in st.session_state:
-        st.session_state.historial_sugeridos = set()
+    if "historial_rotados" not in st.session_state:
+        st.session_state.historial_rotados = set()
 
-    with st.spinner("Cargando datos de las 3 loterías..."):
+    with st.spinner("Cargando pizarras de Granjita, Lotto y Ruleta..."):
         df_g = cargar_hoja(GRANJITA_ID, "Granjita")
         df_l = cargar_hoja(LOTTO_ID, "Lotto")
         df_r = cargar_hoja(RULETA_ID, "Ruleta")
 
     if df_g.empty or df_l.empty or df_r.empty:
-        st.error("No se pudieron cargar las hojas. Revisa conexión o permisos.")
+        st.error("No se pudieron cargar las hojas.")
         return
 
     ahora = datetime.now()
     hoy = ahora.date()
     hora_actual = ahora.hour
 
-    st.markdown(f"### 📅 {DIAS[hoy.weekday()]} {hoy.strftime('%d/%m/%Y')} · 🕒 {ahora.strftime('%I:%M %p')}")
+    st.markdown(f"### 📅 {DIAS[hoy.weekday()]} {hoy.strftime('%d/%m/%Y')}")
 
     turno_reloj = "mañana" if (hora_actual < 13 or (hora_actual == 13 and ahora.minute <= 30)) else "tarde"
     turno_activo = st.session_state.turno_manual if st.session_state.turno_manual else turno_reloj
@@ -218,39 +231,36 @@ def main():
             st.cache_data.clear()
             st.rerun()
     with col_b:
-        if st.button("🎲 Variar Jugada (Nueva Alineación)"):
+        if st.button("🎲 Variar Jugada (Rota 3)"):
             st.session_state.var_idx += 1
             st.rerun()
 
-    jugada_6, base_ritmo, base_golpe = construir_alineacion(
+    jugada_6, anclas, rotados, detonantes = armar_jugada_ancla_rotacion(
         df_g, df_l, df_r, hoy, turno_activo,
-        st.session_state.var_idx, st.session_state.historial_sugeridos
+        st.session_state.var_idx, st.session_state.historial_rotados
     )
 
-    # Registrar en historial de sesión para no repetir siempre los mismos al variar
-    for n in jugada_6:
-        st.session_state.historial_sugeridos.add(n)
-    if len(st.session_state.historial_sugeridos) > 24:
-        st.session_state.historial_sugeridos = set(list(st.session_state.historial_sugeridos)[-12:])
+    for n in rotados:
+        st.session_state.historial_rotados.add(n)
+    if len(st.session_state.historial_rotados) > 18:
+        st.session_state.historial_rotados = set(list(st.session_state.historial_rotados)[-9:])
 
-    franja_txt = "9 AM - 1 PM (foco 11–12 AM)" if turno_activo == "mañana" else "3 PM - 7 PM (foco 5–6 PM)"
-    st.info(f"🎯 **Turno:** {turno_activo.upper()} ({franja_txt}) | **Variación #{st.session_state.var_idx + 1}** (fija al recargar)")
+    hora_corte = "8:00 AM" if turno_activo == "mañana" else "2:00 PM"
+    if detonantes:
+        det_txt = " | ".join([f"{fmt_num(d)} {ANIMALITOS_DICT[d]}" for d in detonantes])
+        st.success(f"✅ **Turno {turno_activo.upper()} activo** · Corte {hora_corte} cargado: {det_txt}")
+    else:
+        st.warning(f"⏳ Aún no has cargado el corte de las **{hora_corte}** de hoy. Al cargarlo y dar **Recargar Datos**, se activa el arranque real del turno.")
 
     if jugada_6:
-        st.markdown("### 🏆 TU ALINEACIÓN DE 6 ANIMALITOS")
-        st.success("  •  ".join([f"**{fmt_num(n)} {ANIMALITOS_DICT[n]}**" for n in jugada_6]))
+        st.markdown(f"### 🏆 ALINEACIÓN ACTIVA · Variación #{st.session_state.var_idx + 1}")
+        st.info("  •  ".join([f"**{fmt_num(n)} {ANIMALITOS_DICT[n]}**" for n in jugada_6]))
 
-        st.markdown("#### 🔍 Lectura interna de los 6 cupos:")
-        for n in jugada_6:
-            if n in base_ritmo:
-                rol = "Ritmo semanal + cruce entre ruletas"
-            elif n in base_golpe:
-                rol = "Pulso en franja de golpe (11–12 / 5–6)"
-            else:
-                rol = "Rotación / oportunidad fresca"
-            st.write(f"- **{fmt_num(n)} {ANIMALITOS_DICT[n]}** (Terminal `{obtener_terminal(n)}`) → *{rol}*")
-    else:
-        st.warning("Sin suficientes registros para armar la alineación.")
+        st.markdown("**⚓ 3 Anclas (Base con peso probabilístico):**")
+        st.write(", ".join([f"**{fmt_num(n)} {ANIMALITOS_DICT[n]}** (T{obtener_terminal(n)})" for n in anclas]))
+
+        st.markdown("**🔄 3 en Rotación (Variación controlada):**")
+        st.write(", ".join([f"**{fmt_num(n)} {ANIMALITOS_DICT[n]}** (T{obtener_terminal(n)})" for n in rotados]))
 
 if __name__ == "__main__":
     main()
