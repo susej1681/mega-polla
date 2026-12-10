@@ -193,7 +193,18 @@ def mostrar_pollas(p1, p2):
 def mostrar_panel_enjaulados(titulo, dias_dict):
     st.markdown(f"#### {titulo}")
     ordenados = sorted(dias_dict.items(), key=lambda x: x[1], reverse=True)
+    
+    st.markdown("*Top 5 Enjaulados:*")
     for num, dias in ordenados[:5]:
+        if dias >= 10:
+            st.error(f"🔴 {fmt_num(num)} {ANIMALITOS_DICT[num]}: {dias} días")
+        elif dias >= 5:
+            st.warning(f"🟡 {fmt_num(num)} {ANIMALITOS_DICT[num]}: {dias} días")
+        else:
+            st.success(f"🟢 {fmt_num(num)} {ANIMALITOS_DICT[num]}: {dias} días")
+            
+    st.markdown("*Top 5 Calientes:*")
+    for num, dias in ordenados[-5:]:
         if dias >= 10:
             st.error(f"🔴 {fmt_num(num)} {ANIMALITOS_DICT[num]}: {dias} días")
         elif dias >= 5:
@@ -206,7 +217,6 @@ def main():
     st.title("🎰 Mega Polla Fríos V4 - Definitivo")
     st.caption("Inteligencia Artificial · Probabilidad + Ventana Horaria")
 
-    # Control de estado para el turno manual
     if 'turno_manual' not in st.session_state:
         st.session_state.turno_manual = None
 
@@ -228,13 +238,9 @@ def main():
     st.markdown(f"## 📅 Hoy es **{nombre_dia}**")
     st.caption(f"Fecha: {hoy_str} | Hora del dispositivo: {ahora.strftime('%I:%M %p')}")
 
-    # Lógica del reloj: Si es antes de la 1:30 PM, es mañana. Si no, es tarde.
     turno_por_reloj = "mañana" if (hora_actual < 13 or (hora_actual == 13 and ahora.minute <= 30)) else "tarde"
-    
-    # Determinar qué turno mostrar
     turno_mostrar = st.session_state.turno_manual if st.session_state.turno_manual else turno_por_reloj
 
-    # Botones para cambiar de turno manual
     st.markdown("### ⚙️ Control de Turno")
     col_btn1, col_btn2, col_btn3 = st.columns([1, 1, 1])
     with col_btn1:
@@ -263,7 +269,7 @@ def main():
     dias_l = calcular_dias_por_loteria(df_l, hoy)
     dias_r = calcular_dias_por_loteria(df_r, hoy)
 
-    st.markdown("### 🧠 Panel de Control: Enjaulados por Lotería")
+    st.markdown("### 🧠 Panel de Control: Enjaulados y Calientes por Lotería")
     col1, col2, col3 = st.columns(3)
     with col1: mostrar_panel_enjaulados("🐴 Granjita", dias_g)
     with col2: mostrar_panel_enjaulados("🎫 Lotto", dias_l)
@@ -308,7 +314,7 @@ def main():
         mostrar_pollas(p1_t, p2_t)
 
     st.markdown("---")
-    st.caption("Módulo de Inteligencia - Fase 4.2: Control de Turno Manual Activado")
+    st.caption("Módulo de Inteligencia - Fase 4.4: Panel Visual Ampliado (Top 5)")
 
 
 if __name__ == "__main__":
