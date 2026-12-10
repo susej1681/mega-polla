@@ -2,10 +2,11 @@ import streamlit as st
 import pandas as pd
 import re
 import random
+import math
 from collections import Counter
 from datetime import datetime, timedelta
 
-st.set_page_config(page_title="Mega Polla Fríos V4 - Avanzado", page_icon="🎰", layout="centered")
+st.set_page_config(page_title="Mega Polla Fríos V4 - Definitivo", page_icon="🎰", layout="centered")
 
 GRANJITA_ID = "1JpJgdyqu3HP4TlNyDocQ7WQjnsDfkUMP4Aj3q97TmHY"
 LOTTO_ID = "1Wm31ULE_YckLHEaek8Kre42UMdglkli-QeLpHxzFf-I"
@@ -101,41 +102,76 @@ def cargar_hoja(sheet_id, nombre_loteria):
         return pd.DataFrame()
 
 
-def filtrar_turno(df, turno):
-    if df.empty: return df
-    if turno == "mañana": return df[(df["hora_num"] >= 9) & (df["hora_num"] <= 13)]
-    if turno == "tarde": return df[(df["hora_num"] >= 15) & (df["hora_num"] <= 19)]
-    if turno == "animaniacs": return df[(df["hora_num"] >= 8) & (df["hora_num"] <= 19)]
-    if turno == "quiniela": return df[(df["hora_num"] >= 10) & (df["hora_num"] <= 19)]
-    return df
-
-
 def calcular_dias_por_loteria(df, fecha_hoy):
-    if df.empty:
-        return {}
-    
+    if df.empty: return {}
     df['fecha_dt'] = pd.to_datetime(df['fecha_dt'], errors='coerce')
     df = df.dropna(subset=['fecha_dt'])
     fecha_hoy_dt = pd.to_datetime(fecha_hoy)
     ultimos_dias = {}
-    
     for animal in ANIMALITOS_DICT.keys():
         df_animal = df[df["numero"] == animal]
-        
         if df_animal.empty:
             ultimos_dias[animal] = 99 
         else:
             ultima_fecha = df_animal['fecha_dt'].max()
             diferencia = (fecha_hoy_dt - pd.to_datetime(ultima_fecha)).days
             ultimos_dias[animal] = max(0, diferencia)
-            
     return ultimos_dias
 
 
 # ==========================================
-# NUEVO CEREBRO PROBABILÍSTICO
+# NUEVO CEREBRO: VENTANA HORARIA + PROBABILIDAD
 # ==========================================
-def armar_pollas_probabilisticas(df_combinado, dias_ventana, dict_enjaulados_g, dict_enjaulados_l, dict_enjaulados_r):
+def calcular_fuerza_horaria(df_historico, hora_actual, turno_actual, dias_analisis):
+    """
+    Calcula el multiplicador de fuerza basado en la hora (Fórmula de Gemini)
+    """
+    # 1. Definir bloques y horas restantes
+    if turno_actual == "mañana":
+        horas_bloque = [9, 10, 11, 12, 13]
+    else: # tarde
+        horas_bloque = [15, 16, 17, 18, 19]
+        
+    horas_restantes = [h for h in horas_bloque if h >= hora_actual]
+    
+    if not horas_restantes:
+        # Si ya pasó el bloque, no aplicamos filtro horario
+        return {n: 1.0 for n in ANIMALITOS_DICT.keys()}
+
+    # 2. Filtrar el historial SOLO para el turno actual
+    df_turno = df_historico[df_historico["hora_num"].isin(horas_bloque)]
+    
+    if df_turno.empty:
+        return {n: 1.0 for n in ANIMALITOS_DICT.keys()}
+
+    # 3. Calcular la proporción de tiempo restante
+    p_W = len(horas_restantes) / len(horas_bloque)
+    alpha = 2.0 # Factor de suavizado
+    
+    fuerza_horaria = {}
+    
+    for animal in ANIMALITOS_DICT.keys():
+        # Veces que salió en todo el turno
+        n_turno = len(df_turno[df_turno["numero"] == animal])
+        
+        # Veces que salió en las horas que faltan
+        df_restante = df_turno[df_turno["hora_num"].isin(horas_restantes)]
+        c_W = len(df_restante[df_restante["numero"] == animal])
+        
+        # Fórmula de suavizado
+        fuerza = (c_W + alpha * p_W) / (n_turno + alpha) if (n_turno + alpha) > 0 else p_W
+        
+        # Convertir a multiplicador (k = 1.0 para que influya bastante)
+        # Si la fuerza es mayor al promedio (p_W), el multiplicador sube.
+        multiplicador = 1.0 + (fuerza - p_W) 
+        
+        # Evitar multiplicadores negativos o muy locos
+        fuerza_horaria[animal] = max(0.5, min(2.0, multiplicador))
+        
+    return fuerza_horaria
+
+
+def armar_pollas_definitivo(df_combinado, dias_ventana, hora_actual, turno, dict_enjaulados_g, dict_enjaulados_l, dict_enjaulados_r):
     if df_combinado.empty:
         return [], []
 
@@ -145,42 +181,39 @@ def armar_pollas_probabilisticas(df_combinado, dias_ventana, dict_enjaulados_g, 
     if df_vent.empty:
         return [], []
 
-    # 1. Contamos las frecuencias
     conteo = Counter(df_vent["numero"].tolist())
     
-    # 2. Creamos la "bolsa de boletos" (Pesos)
-    # Si un animal salió 5 veces, tiene 5 boletos. Le damos una base de 1 boleto a todos.
+    # Calcular la fuerza horaria usando TODO el historial (no solo la ventana)
+    df_historico_completo = df_combinado.copy()
+    fuerza_horaria = calcular_fuerza_horaria(df_historico_completo, hora_actual, turno, dias_ventana)
+
     pesos = {}
     for animal in ANIMALITOS_DICT.keys():
         peso_base = conteo.get(animal, 0) + 1
         
-        # 3. Castigo por enjaulado (si tiene 10+ días en CUALQUIERA de las 3 loterías, le quitamos peso)
+        # Castigo por enjaulado
         if (dict_enjaulados_g.get(animal, 0) >= 10 or 
             dict_enjaulados_l.get(animal, 0) >= 10 or 
             dict_enjaulados_r.get(animal, 0) >= 10):
-            peso_base = max(1, peso_base - 3) # Le quitamos fuerza, pero no lo eliminamos del todo
+            peso_base = max(1, peso_base - 3) 
             
-        pesos[animal] = peso_base
+        # Aplicar multiplicador horario
+        peso_final = peso_base * fuerza_horaria.get(animal, 1.0)
+        pesos[animal] = peso_final
 
-    # 4. Hacemos la selección aleatoria ponderada (El Algoritmo de la Ruleta)
+    # Selección aleatoria ponderada
     lista_animales = list(pesos.keys())
     lista_pesos = list(pesos.values())
-    
     seleccionados = []
     
-    # Vamos a sacar 12 animalitos al azar usando sus pesos
     while len(seleccionados) < 12 and len(lista_animales) > 0:
-        # random.choices elige basado en los pesos
         elegido = random.choices(lista_animales, weights=lista_pesos, k=1)[0]
-        
         if elegido not in seleccionados:
             seleccionados.append(elegido)
-            # Lo removemos de la lista para que no vuelva a salir en la misma ronda
             idx = lista_animales.index(elegido)
             lista_animales.pop(idx)
             lista_pesos.pop(idx)
 
-    # Si por alguna razón no se llenaron los 12 (poco probable), rellenamos con los que siguen
     if len(seleccionados) < 12:
         for n in ANIMALITOS_DICT.keys():
             if n not in seleccionados:
@@ -188,41 +221,7 @@ def armar_pollas_probabilisticas(df_combinado, dias_ventana, dict_enjaulados_g, 
             if len(seleccionados) >= 12:
                 break
 
-    # 5. Armamos las Pollas
-    polla_1 = seleccionados[:6]
-    polla_2 = seleccionados[6:12]
-
-    return polla_1, polla_2
-
-
-def mostrar_dia_completo(df_g, df_l, df_r, fecha_str, nombre_dia):
-    g_dia = df_g[df_g["fecha"] == fecha_str]
-    l_dia = df_l[df_l["fecha"] == fecha_str]
-    r_dia = df_r[df_r["fecha"] == fecha_str]
-
-    if g_dia.empty and l_dia.empty and r_dia.empty:
-        return False
-
-    st.markdown(f"### 📅 {nombre_dia} {fecha_str}")
-
-    horas = set()
-    for df_dia in [g_dia, l_dia, r_dia]:
-        if not df_dia.empty:
-            horas.update(df_dia["hora_num"].unique())
-
-    for hora_num in sorted(horas):
-        lineas = []
-        for df_dia, letra in [(g_dia, "G"), (l_dia, "L"), (r_dia, "R")]:
-            if not df_dia.empty:
-                fila = df_dia[df_dia["hora_num"] == hora_num]
-                if not fila.empty:
-                    num = int(fila.iloc[0]["numero"])
-                    lineas.append(f"{fmt_num(num)} {ANIMALITOS_DICT[num]} ({letra})")
-        if lineas:
-            st.write(f"**{formatear_hora(hora_num)}** → {' · '.join(lineas)}")
-
-    st.markdown("")
-    return True
+    return seleccionados[:6], seleccionados[6:12]
 
 
 def mostrar_pollas(p1, p2):
@@ -238,7 +237,6 @@ def mostrar_pollas(p1, p2):
 def mostrar_panel_enjaulados(titulo, dias_dict):
     st.markdown(f"#### {titulo}")
     ordenados = sorted(dias_dict.items(), key=lambda x: x[1], reverse=True)
-    
     for num, dias in ordenados[:5]:
         if dias >= 10:
             st.error(f"🔴 {fmt_num(num)} {ANIMALITOS_DICT[num]}: {dias} días")
@@ -249,10 +247,10 @@ def mostrar_panel_enjaulados(titulo, dias_dict):
 
 
 def main():
-    st.title("🎰 Mega Polla Fríos V4 - Probabilístico")
-    st.caption("Inteligencia Artificial · Selección por Ruleta Ponderada")
+    st.title("🎰 Mega Polla Fríos V4 - Definitivo")
+    st.caption("Inteligencia Artificial · Probabilidad + Ventana Horaria")
 
-    if st.button("🔄 Recargar (Volver a tirar los dados)"):
+    if st.button("🔄 Recargar (Volver a calcular)"):
         st.cache_data.clear()
         st.rerun()
 
@@ -265,20 +263,20 @@ def main():
         st.error("No se pudieron cargar las loterías.")
         return
 
-    hoy = datetime.now().date()
+    ahora = datetime.now()
+    hoy = ahora.date()
+    hora_actual = ahora.hour
     hoy_str = hoy.strftime("%d/%m/%Y")
     nombre_dia = DIAS[hoy.weekday()]
 
     st.markdown(f"## 📅 Hoy es **{nombre_dia}**")
-    st.caption(f"Fecha: {hoy_str}")
+    st.caption(f"Fecha: {hoy_str} | Hora actual: {ahora.strftime('%I:%M %p')}")
 
     dias_g = calcular_dias_por_loteria(df_g, hoy)
     dias_l = calcular_dias_por_loteria(df_l, hoy)
     dias_r = calcular_dias_por_loteria(df_r, hoy)
 
-    # --- PANEL DE ENJAULADOS ---
     st.markdown("### 🧠 Panel de Control: Enjaulados por Lotería")
-    
     col1, col2, col3 = st.columns(3)
     with col1:
         mostrar_panel_enjaulados("🐴 Granjita", dias_g)
@@ -310,57 +308,46 @@ def main():
     st.info(f"📊 **{desc}** + HOY")
     st.markdown("---")
 
-    st.markdown("## 📅 ANÁLISIS DÍA POR DÍA")
-    st.caption("(G) Granjita · (L) Lotto · (R) Ruleta")
+    # Determinar qué turno mostrar según la hora
+    if hora_actual <= 13:
+        turno_activo = "mañana"
+        mostrar_manana = True
+        mostrar_tarde = False
+    elif hora_actual >= 15:
+        turno_activo = "tarde"
+        mostrar_manana = False
+        mostrar_tarde = True
+    else:
+        # Entre 2 PM y 3 PM (esperando la tarde)
+        turno_activo = "tarde"
+        mostrar_manana = False
+        mostrar_tarde = True
 
-    for dia in dias_ventana:
-        fecha_str = dia.strftime("%d/%m/%Y")
-        nombre = DIAS[dia.weekday()]
-        mostrar_dia_completo(df_g, df_l, df_r, fecha_str, nombre)
-
-    mostrar_dia_completo(df_g, df_l, df_r, hoy_str, nombre_dia)
-
-    st.markdown("---")
-
-    st.markdown("## 🎯 POLLAS PARA HOY (Selección Probabilística)")
-    st.caption("💡 Si no te gustan los resultados, dale a 'Recargar' para volver a tirar los dados.")
+    st.markdown("## 🎯 POLLAS PARA HOY (Selección Inteligente)")
     
-    # MAÑANA
-    st.markdown("### 🌅 SUPER POLLA MAÑANA (9AM-1PM)")
-    g_m = filtrar_turno(df_g, "mañana")
-    l_m = filtrar_turno(df_l, "mañana")
-    r_m = filtrar_turno(df_r, "mañana")
-    df_m = pd.concat([g_m, l_m, r_m], ignore_index=True)
-    
-    p1_m, p2_m = armar_pollas_probabilisticas(df_m, dias_analisis, dias_g, dias_l, dias_r)
-    st.caption("Juega en: Granjita + Lotto + Ruleta")
-    mostrar_pollas(p1_m, p2_m)
-    st.markdown("---")
+    if mostrar_manana:
+        st.markdown("### 🌅 SUPER POLLA MAÑANA (9AM-1PM)")
+        g_m = df_g[(df_g["hora_num"] >= 9) & (df_g["hora_num"] <= 13)]
+        l_m = df_l[(df_l["hora_num"] >= 9) & (df_l["hora_num"] <= 13)]
+        r_m = df_r[(df_r["hora_num"] >= 9) & (df_r["hora_num"] <= 13)]
+        df_m = pd.concat([g_m, l_m, r_m], ignore_index=True)
+        
+        p1_m, p2_m = armar_pollas_definitivo(df_m, dias_analisis, hora_actual, "mañana", dias_g, dias_l, dias_r)
+        mostrar_pollas(p1_m, p2_m)
+        st.markdown("---")
 
-    # TARDE
-    st.markdown("### 🌇 SUPER POLLA TARDE (3PM-7PM)")
-    g_t = filtrar_turno(df_g, "tarde")
-    l_t = filtrar_turno(df_l, "tarde")
-    r_t = filtrar_turno(df_r, "tarde")
-    df_t = pd.concat([g_t, l_t, r_t], ignore_index=True)
-    
-    p1_t, p2_t = armar_pollas_probabilisticas(df_t, dias_analisis, dias_g, dias_l, dias_r)
-    st.caption("Juega en: Granjita + Lotto + Ruleta")
-    mostrar_pollas(p1_t, p2_t)
-    st.markdown("---")
+    if mostrar_tarde:
+        st.markdown("### 🌇 SUPER POLLA TARDE (3PM-7PM)")
+        g_t = df_g[(df_g["hora_num"] >= 15) & (df_g["hora_num"] <= 19)]
+        l_t = df_l[(df_l["hora_num"] >= 15) & (df_l["hora_num"] <= 19)]
+        r_t = df_r[(df_r["hora_num"] >= 15) & (df_r["hora_num"] <= 19)]
+        df_t = pd.concat([g_t, l_t, r_t], ignore_index=True)
+        
+        p1_t, p2_t = armar_pollas_definitivo(df_t, dias_analisis, hora_actual, "tarde", dias_g, dias_l, dias_r)
+        mostrar_pollas(p1_t, p2_t)
+        st.markdown("---")
 
-    # ANIMANIACS
-    st.markdown("### 🐾 ANIMANIACS (8AM-7PM)")
-    st.caption("Juega en: Granjita + Lotto · Premio especial si los 6 salen entre 8AM-12PM")
-    g_a = filtrar_turno(df_g, "animaniacs")
-    l_a = filtrar_turno(df_l, "animaniacs")
-    df_a = pd.concat([g_a, l_a], ignore_index=True)
-    
-    p1_a, p2_a = armar_pollas_probabilisticas(df_a, dias_analisis, dias_g, dias_l, dias_r)
-    mostrar_pollas(p1_a, p2_a)
-
-    st.markdown("---")
-    st.caption("Módulo de Inteligencia - Fase 3: Algoritmo de Ruleta Ponderada")
+    st.caption("Módulo de Inteligencia - Fase 4: Ventana Horaria Activada")
 
 
 if __name__ == "__main__":
